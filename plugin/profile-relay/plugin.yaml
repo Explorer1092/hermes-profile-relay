@@ -1,0 +1,5 @@
+name: profile-relay
+version: "0.1.0"
+description: Route one OpenAI-compatible endpoint to multiple Hermes profiles.
+author: Explorer1092
+kind: standalone
