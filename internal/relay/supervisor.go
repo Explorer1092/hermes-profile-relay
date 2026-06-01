@@ -15,10 +15,12 @@ import (
 type Supervisor struct {
 	processes []*exec.Cmd
 	mu        sync.Mutex
+	stopping  bool
+	errCh     chan error
 }
 
 func StartSupervisor(ctx context.Context, cfg Config, enabled bool) (*Supervisor, error) {
-	supervisor := &Supervisor{}
+	supervisor := &Supervisor{errCh: make(chan error, 1)}
 	if !enabled {
 		return supervisor, nil
 	}
@@ -35,8 +37,35 @@ func StartSupervisor(ctx context.Context, cfg Config, enabled bool) (*Supervisor
 			return nil, fmt.Errorf("start profile %q command %q: %w", profile.Name, strings.Join(profile.Command, " "), err)
 		}
 		supervisor.processes = append(supervisor.processes, cmd)
+		go supervisor.wait(profile.Name, cmd)
 	}
 	return supervisor, nil
+}
+
+func (s *Supervisor) wait(profileName string, cmd *exec.Cmd) {
+	err := cmd.Wait()
+	s.mu.Lock()
+	stopping := s.stopping
+	s.mu.Unlock()
+	if stopping {
+		return
+	}
+	if err == nil {
+		err = fmt.Errorf("profile %q command exited unexpectedly", profileName)
+	} else {
+		err = fmt.Errorf("profile %q command exited unexpectedly: %w", profileName, err)
+	}
+	select {
+	case s.errCh <- err:
+	default:
+	}
+}
+
+func (s *Supervisor) Done() <-chan error {
+	if s == nil || s.errCh == nil {
+		return nil
+	}
+	return s.errCh
 }
 
 func (s *Supervisor) Stop() error {
@@ -44,19 +73,20 @@ func (s *Supervisor) Stop() error {
 		return nil
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.stopping = true
+	processes := append([]*exec.Cmd(nil), s.processes...)
+	s.processes = nil
+	s.mu.Unlock()
 
 	var errs []error
-	for _, cmd := range s.processes {
+	for _, cmd := range processes {
 		if cmd.Process == nil {
 			continue
 		}
 		if err := cmd.Process.Signal(os.Interrupt); err != nil && !errors.Is(err, os.ErrProcessDone) {
 			errs = append(errs, err)
 		}
-		_ = cmd.Wait()
 	}
-	s.processes = nil
 	return errors.Join(errs...)
 }
 

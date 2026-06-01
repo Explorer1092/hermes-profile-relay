@@ -228,6 +228,15 @@ func ListenAndServe(ctx context.Context, cfg Config, supervisor *Supervisor) err
 			return err
 		}
 		return nil
+	case err := <-supervisorDone(supervisor):
+		if supervisor != nil {
+			_ = supervisor.Stop()
+		}
+		_ = srv.Shutdown(context.Background())
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("supervised profile command exited")
 	case err := <-errCh:
 		if supervisor != nil {
 			_ = supervisor.Stop()
@@ -237,4 +246,11 @@ func ListenAndServe(ctx context.Context, cfg Config, supervisor *Supervisor) err
 		}
 		return err
 	}
+}
+
+func supervisorDone(supervisor *Supervisor) <-chan error {
+	if supervisor == nil {
+		return nil
+	}
+	return supervisor.Done()
 }
